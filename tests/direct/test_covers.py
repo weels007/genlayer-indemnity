@@ -5,6 +5,8 @@ on a payable call is a credit, never a revert, because the money was already
 attached when the call arrived.
 """
 
+import json
+
 import pytest
 
 TERMS = "https://terms.example.com/indemnity"
@@ -87,7 +89,7 @@ def test_a_zero_cap_is_a_plain_revert(direct_vm, direct_deploy, direct_alice):
 def test_a_refused_cover_becomes_a_credit(direct_vm, direct_deploy, direct_alice):
     contract = _deployed(direct_deploy)
 
-    assert _opened(direct_vm, contract, direct_alice, value=COVER - 1) == "credit"
+    assert _opened(direct_vm, contract, direct_alice, value=499) == "credit"
     assert _opened(direct_vm, contract, direct_alice, value=50001) == "credit"
     assert (
         _opened(
@@ -101,7 +103,9 @@ def test_a_refused_cover_becomes_a_credit(direct_vm, direct_deploy, direct_alice
     assert _opened(direct_vm, contract, direct_alice, ref="same") == "in-1"
     assert _opened(direct_vm, contract, direct_alice, ref="same") == "credit"
 
-    expected = (COVER - 1) + 50001 + 4 * COVER
+    # Below the floor, above the cap, and four refusals of a whole cap: every
+    # one of them is money the sender still owns.
+    expected = 499 + 50001 + 4 * COVER
     assert contract.get_credit(direct_alice) == expected
 
     ledger = contract.get_ledger()
@@ -211,6 +215,10 @@ def test_the_cover_closes_and_the_pool_comes_back(
     # three settlements lapse the policy and nothing is paid out.
     direct_vm.mock_web(
         r".*evidence\.example\.com/ungroundable.*", {"status": 200, "body": "ok."}
+    )
+    direct_vm.mock_llm(
+        r"(?s).*\[\[INDEMNITY_READING\]\].*evidence\.example\.com/ungroundable.*",
+        json.dumps({"answer": "SILENT", "quote": "", "reason": "it does not say"}),
     )
     direct_vm.sender = direct_owner
     for _ in range(3):
