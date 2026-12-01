@@ -49,14 +49,13 @@ policy lapses, and the insurer may close the cover and take back what is left.
 
 ## Live on GenLayer Studio
 
-`deployment.json` is the single source of truth for the deployed address: the
-**Deploy Contract** workflow deploys the register once, writes the file, and
-commits it back to `main`. Until an address is recorded there, nothing is
-deployed.
+`deployment.json` is the single source of truth: the **Deploy Contract** workflow
+deploys the register once, writes the file, and commits it back to `main`.
 
 | | |
 |---|---|
-| **Contract** | [`deployment.json`](deployment.json) — written by the Deploy Contract workflow |
+| **Contract** | [`0xd3A3826fa057d650ef5B34602675707319ce83F3`](https://explorer-studio.genlayer.com/address/0xd3A3826fa057d650ef5B34602675707319ce83F3) |
+| **Source revision** | `86684703e9dd` — the first twelve characters of the SHA-256 of `contracts/Indemnity.py` |
 | **Network** | GenLayer Studio — chainId `61999` (`0xf22f`), test GEN only |
 | **Evidence** | [Actions](https://github.com/weels007/genlayer-indemnity/actions) — direct, Studio, money paths, every deployment |
 
