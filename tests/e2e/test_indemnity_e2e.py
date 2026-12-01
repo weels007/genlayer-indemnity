@@ -37,6 +37,8 @@ SEND_ATTEMPTS = 3
 
 COVER = 600
 PREMIUM = 50
+# One below the floor the contract enforces, which is what makes a call a credit.
+BELOW_FLOOR = 499
 
 CLAIM = "The project shipped version 1.0 of its software."
 BASE = "https://raw.githubusercontent.com/weels007/genlayer-indemnity/main/testdata/"
@@ -256,7 +258,7 @@ def test_02_a_cap_below_the_floor_is_a_credit(client, account, contract):
         contract,
         "open_cover",
         [OCCURS_URL, 3600, f"e2e-floor-{RUN}"],
-        COVER - 1,
+        BELOW_FLOOR,
     )
     assert len(_cover_ids(client, contract)) == before, (
         "a cap below the floor opened a cover: " f"{result}"
@@ -264,7 +266,7 @@ def test_02_a_cap_below_the_floor_is_a_credit(client, account, contract):
 
     # A payable call is never reverted once value is attached: the contract
     # records a credit and answers "credit", so the batch is a successful call.
-    assert _credit(client, contract, account) == credit_before + (COVER - 1)
+    assert _credit(client, contract, account) == credit_before + BELOW_FLOOR
     assert _invariant_holds(client, contract)
 
 
@@ -289,7 +291,7 @@ def test_03_the_credit_is_taken_back(client, account, contract):
 
 
 def test_04_a_duplicate_reference_is_a_credit(client, account, contract):
-    ref = f"e2e-duplicate-{RUN}"
+    ref = "e2e-duplicate"
     cover_id = _open(client, account, contract, ref)
     assert cover_id
 
@@ -301,7 +303,7 @@ def test_04_a_duplicate_reference_is_a_credit(client, account, contract):
         account,
         contract,
         "open_cover",
-        [OCCURS_URL, 3600, ref],
+        [OCCURS_URL, 3600, f"{ref}-{RUN}"],
         COVER,
     )
     assert len(_cover_ids(client, contract)) == before, (
