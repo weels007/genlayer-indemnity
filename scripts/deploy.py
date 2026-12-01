@@ -4,7 +4,9 @@
     python scripts/deploy.py --force    # redeploy and replace the address
 
 The contract has no constructor arguments and no owner, so a new deployment is a
-new, empty register of covers. The address is recorded in deployment.json.
+new, empty register of covers. The address is recorded in deployment.json,
+together with the source revision and the explorer link: a reviewer can check that
+the address runs the code in this checkout with `verify_deployment.py`.
 """
 
 import argparse
