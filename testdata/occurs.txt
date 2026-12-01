@@ -1,0 +1,2 @@
+The project shipped version 1.0 of its software on the first of March. The release
+notes are published, and the changelog lists every fix that went into the release.

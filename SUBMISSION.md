@@ -1,0 +1,74 @@
+# Indemnity — submission pack
+
+**A cover that pays a claim only when the evidence page proves it.**
+
+## The idea
+
+An insurer locks a cap. A policyholder pays a premium for one claim and names the
+page that will decide it. Settling the claim reads that page once and answers
+whether the event it describes actually happened.
+
+A proven claim is paid to its holder out of the cover, and never by more than the
+cover still holds: `cap + premiums − paid` is the whole liability. A claim that is
+not proven pays nothing and books an attempt; after three attempts the policy
+lapses, and the insurer may close the cover and take back what is left.
+
+The quote and the digest of what was read are stored so a reader can check the
+decision, and no later call reads them as a decision.
+
+## Deployed facts
+
+| | |
+|---|---|
+| Network | GenLayer Studio — chainId `61999` (`0xf22f`) |
+| Contract | the address in [`deployment.json`](deployment.json), written by the Deploy Contract workflow |
+| Source revision | the first twelve characters of the SHA-256 of `contracts/Indemnity.py`, recorded next to the address |
+| Owner | none: no pause, no setter, no upgrade path |
+| Money | test GEN only |
+
+`python scripts/verify_deployment.py` recomputes that revision from the checkout
+and fails if the contract has drifted from the recorded address.
+
+## What is proven, and where
+
+| Suite | Proves |
+|---|---|
+| **Direct**, in memory | opening, every refusal as a credit, the window, the premium, the payout capped by the pool, the lapse after three attempts, both exits, the validator's agreement on the bit, and the ledger invariant |
+| **Studio**, live | a claim nobody could prove is settled three times and lapses without moving money, a stranger cannot close or cancel a cover, a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window with the whole cap returned |
+| **Money paths**, live | a cap below the floor as a credit and the credit withdrawn, a duplicate reference, a premium below the floor, a claim above the cap, a cover closed before its window, and a cancel that returns the whole cap |
+| **Lint** | `genvm-lint check contracts/Indemnity.py` |
+
+Every public method — six writes and eleven views — is exercised against the
+deployed address. The evidence is the
+[Actions](https://github.com/weels007/genlayer-indemnity/actions) history.
+
+The live suites sign with throwaway Studio accounts that live in Actions secrets —
+one insurer and one stranger — so no key material is committed.
+
+## Limits, stated plainly
+
+- **A cover is a promise, not a reserve.** The cap is what the insurer locked, and
+  a claim larger than what is left is paid what is left. A pool that has paid out
+  cannot be refilled by a later premium alone.
+- **A claim is only as good as its page.** The contract checks that the page shows
+  the event, not that the event is the one the holder meant, and it cannot prove
+  that anything did not happen — an unproven claim is not a finding of fraud.
+- **An insurer may be its own policyholder.** Nothing stops it: the premium and the
+  payout then stay inside one account, and the cover ends exactly where it started.
+- **A transaction is retried with a larger fee deposit.** Studio has been reverting
+  sends that carry only the fee its client quotes, at the EVM step and before any
+  contract code runs. The deploy script and both live suites retry with more. A
+  reverted send never landed, so the retry is the same call rather than a second
+  one.
+- **Studio only.** No mainnet, no audited token, no upgrade path — by design.
+
+## Try it
+
+```bash
+pip install -r requirements.txt
+
+python scripts/verify_deployment.py     # the address is this source
+pytest tests/direct -v                  # the whole register, in memory, milliseconds
+pytest tests/integration -v -s          # the deployed register, live
+pytest tests/e2e -v -s                  # the deployed register's money paths
+```

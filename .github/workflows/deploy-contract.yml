@@ -1,0 +1,70 @@
+name: Deploy Contract
+
+# Deploys Indemnity once and records the address in deployment.json. The contract
+# has no constructor arguments and no owner, so a push that does not change the
+# source reuses the recorded deployment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Deploy again and replace the recorded address"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "contracts/Indemnity.py"
+      - "scripts/deploy.py"
+      - "scripts/wallet.py"
+      - ".github/workflows/deploy-contract.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-contract
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy once and record the address
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: Check the wallet secrets
+        id: secrets
+        run: |
+          if [ -z "${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.SURETY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}" ]; then
+            echo "::notice title=Deploy skipped::Add INDEMNITY_DEPLOYER_KEYSTORE and INDEMNITY_DEPLOYER_PASSWORD (or the same pair under the SURETY_ or QUORUM_ prefix), then run this workflow again."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        if: steps.secrets.outputs.skip != 'true'
+        env:
+          INDEMNITY_DEPLOYER_KEYSTORE: ${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}
+          INDEMNITY_DEPLOYER_PASSWORD: ${{ secrets.INDEMNITY_DEPLOYER_PASSWORD }}
+          SURETY_DEPLOYER_KEYSTORE: ${{ secrets.SURETY_DEPLOYER_KEYSTORE }}
+          SURETY_DEPLOYER_PASSWORD: ${{ secrets.SURETY_DEPLOYER_PASSWORD }}
+          QUORUM_DEPLOYER_KEYSTORE: ${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}
+          QUORUM_DEPLOYER_PASSWORD: ${{ secrets.QUORUM_DEPLOYER_PASSWORD }}
+        run: python scripts/deploy.py ${{ inputs.force && '--force' || '' }}
+
+      - name: Record the address
+        run: |
+          if [ -z "$(git status --porcelain deployment.json)" ]; then
+            echo "deployment.json is unchanged; nothing to record"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deployment.json
+          git commit -m "Record the deployed Indemnity address"
+          git push

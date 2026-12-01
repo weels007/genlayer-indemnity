@@ -1,0 +1,126 @@
+name: Live suites
+
+# Both suites drive the SAME deployed register: they open covers and spend from
+# them, so they must not interleave — a run that picks the newest cover id can
+# pick the other suite's cover, which already holds a cap. They are two jobs of
+# one workflow, and the money paths wait for the Studio suite.
+#
+# Both jobs refuse to run while deployment.json points at an address that is not
+# this source: a suite run against a stale register proves nothing about the code
+# in the checkout, and its failure would look like a contract bug.
+
+on:
+  workflow_dispatch:
+
+  workflow_run:
+    workflows: ["Deploy Contract"]
+    types: [completed]
+
+  push:
+    paths:
+      - "tests/integration/**"
+      - "tests/e2e/**"
+      - "deployment.json"
+      - ".github/workflows/live.yml"
+
+# Two runs of this workflow open covers and spend from the same register, so they
+# must not interleave either: a newer run replaces one that has not started.
+concurrency:
+  group: live-suites
+  cancel-in-progress: false
+
+jobs:
+  studionet:
+    name: Studio-mode tests
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A workflow_run checks out the commit that triggered the deploy, which
+          # is older than the deployment.json the bot commits; test main instead.
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      # No network and no wallet: it compares two files.
+      - name: The deployed register is this source
+        run: python scripts/verify_deployment.py
+
+      - name: Check the wallet secrets
+        id: secrets
+        run: |
+          if [ -z "${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.SURETY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}" ]; then
+            echo "::notice title=Studio suite skipped::Add INDEMNITY_DEPLOYER_KEYSTORE and INDEMNITY_DEPLOYER_PASSWORD (or the same pair under the SURETY_ or QUORUM_ prefix) to drive the deployed register."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Studio suite
+        if: steps.secrets.outputs.skip != 'true'
+        env:
+          INDEMNITY_DEPLOYER_KEYSTORE: ${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}
+          INDEMNITY_DEPLOYER_PASSWORD: ${{ secrets.INDEMNITY_DEPLOYER_PASSWORD }}
+          SURETY_DEPLOYER_KEYSTORE: ${{ secrets.SURETY_DEPLOYER_KEYSTORE }}
+          SURETY_DEPLOYER_PASSWORD: ${{ secrets.SURETY_DEPLOYER_PASSWORD }}
+          QUORUM_DEPLOYER_KEYSTORE: ${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}
+          QUORUM_DEPLOYER_PASSWORD: ${{ secrets.QUORUM_DEPLOYER_PASSWORD }}
+          # The stranger who tries to close a cover needs a different account.
+          INDEMNITY_TESTER2_KEYSTORE: ${{ secrets.INDEMNITY_TESTER2_KEYSTORE }}
+          INDEMNITY_TESTER2_PASSWORD: ${{ secrets.INDEMNITY_TESTER2_PASSWORD }}
+          INDEMNITY_TESTER_KEYSTORE2: ${{ secrets.INDEMNITY_TESTER_KEYSTORE2 }}
+          INDEMNITY_TESTER_PASSWORD2: ${{ secrets.INDEMNITY_TESTER_PASSWORD2 }}
+          SURETY_TESTER2_KEYSTORE: ${{ secrets.SURETY_TESTER2_KEYSTORE }}
+          SURETY_TESTER2_PASSWORD: ${{ secrets.SURETY_TESTER2_PASSWORD }}
+          QUORUM_TESTER2_KEYSTORE: ${{ secrets.QUORUM_TESTER2_KEYSTORE }}
+          QUORUM_TESTER2_PASSWORD: ${{ secrets.QUORUM_TESTER2_PASSWORD }}
+        run: pytest tests/integration -v -s -rs
+
+  e2e:
+    name: Money paths on the deployed register
+    needs: studionet
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    # Every call here carries value and is driven to a refusal, so each send pays
+    # twice the quoted fee and the suite is slow rather than stuck.
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: The recorded address is this contract
+        run: python scripts/verify_deployment.py
+
+      - name: Check the wallet secrets
+        id: secrets
+        run: |
+          if [ -z "${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.SURETY_DEPLOYER_KEYSTORE }}" ] && [ -z "${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}" ]; then
+            echo "::notice title=E2E skipped::Add INDEMNITY_DEPLOYER_KEYSTORE and INDEMNITY_DEPLOYER_PASSWORD (or the same pair under the SURETY_ or QUORUM_ prefix) to drive the deployed register."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Money paths
+        if: steps.secrets.outputs.skip != 'true'
+        env:
+          INDEMNITY_DEPLOYER_KEYSTORE: ${{ secrets.INDEMNITY_DEPLOYER_KEYSTORE }}
+          INDEMNITY_DEPLOYER_PASSWORD: ${{ secrets.INDEMNITY_DEPLOYER_PASSWORD }}
+          SURETY_DEPLOYER_KEYSTORE: ${{ secrets.SURETY_DEPLOYER_KEYSTORE }}
+          SURETY_DEPLOYER_PASSWORD: ${{ secrets.SURETY_DEPLOYER_PASSWORD }}
+          QUORUM_DEPLOYER_KEYSTORE: ${{ secrets.QUORUM_DEPLOYER_KEYSTORE }}
+          QUORUM_DEPLOYER_PASSWORD: ${{ secrets.QUORUM_DEPLOYER_PASSWORD }}
+          INDEMNITY_TESTER2_KEYSTORE: ${{ secrets.INDEMNITY_TESTER2_KEYSTORE }}
+          INDEMNITY_TESTER2_PASSWORD: ${{ secrets.INDEMNITY_TESTER2_PASSWORD }}
+          INDEMNITY_TESTER_KEYSTORE2: ${{ secrets.INDEMNITY_TESTER_KEYSTORE2 }}
+          INDEMNITY_TESTER_PASSWORD2: ${{ secrets.INDEMNITY_TESTER_PASSWORD2 }}
+          SURETY_TESTER2_KEYSTORE: ${{ secrets.SURETY_TESTER2_KEYSTORE }}
+          SURETY_TESTER2_PASSWORD: ${{ secrets.SURETY_TESTER2_PASSWORD }}
+          QUORUM_TESTER2_KEYSTORE: ${{ secrets.QUORUM_TESTER2_KEYSTORE }}
+          QUORUM_TESTER2_PASSWORD: ${{ secrets.QUORUM_TESTER2_PASSWORD }}
+        run: pytest tests/e2e -v -s -rs
