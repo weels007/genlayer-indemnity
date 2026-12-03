@@ -31,8 +31,8 @@ decision, and no later call reads them as a decision.
 | | |
 |---|---|
 | Network | GenLayer Studio — chainId `61999` (`0xf22f`) |
-| Contract | [`0xd3A3826fa057d650ef5B34602675707319ce83F3`](https://explorer-studio.genlayer.com/address/0xd3A3826fa057d650ef5B34602675707319ce83F3) |
-| Source revision | `86684703e9dd` — the first twelve characters of the SHA-256 of `contracts/Indemnity.py` |
+| Contract | [`0x6Bd7eA6F53E9b6470c703bAE4ed792D4f02D817b`](https://explorer-studio.genlayer.com/address/0x6Bd7eA6F53E9b6470c703bAE4ed792D4f02D817b) |
+| Source revision | `b4a5d5e57066` — the first twelve characters of the SHA-256 of `contracts/Indemnity.py` |
 | Owner | none: no pause, no setter, no upgrade path |
 | Money | test GEN only |
 
