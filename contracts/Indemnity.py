@@ -35,6 +35,7 @@ COVER_CANCELLED = "CANCELLED"
 POLICY_PENDING = "PENDING"
 POLICY_PAID = "PAID"
 POLICY_LAPSED = "LAPSED"
+POLICY_EXPIRED = "EXPIRED"
 
 ANSWER_OCCURRED = "OCCURRED"
 ANSWERS = (ANSWER_OCCURRED,)
@@ -68,9 +69,18 @@ MAX_REASON_CHARS = 300
 MAX_COVERS = 200
 MAX_POLICIES = 1000
 MAX_POLICIES_PER_COVER = 20
+# The insurer binds the one claim a policy may carry, so this is how many
+# approvals a cover holds at once. Each approval carries exactly one policy.
+MAX_APPROVALS_PER_COVER = 20
 # A claim nobody can prove is not a refusal: it books an attempt, moves no money,
 # and after this many attempts the policy lapses so the cover can be closed.
 MAX_ATTEMPTS = 3
+# A reading that cannot fetch its page reverts before the code that books the
+# attempt runs, so a claim that stays unreachable or unparseable never advances
+# `MAX_ATTEMPTS` and would block its cover forever. This exit is bounded by the
+# clock instead: after this long, anyone may expire the policy, which moves no
+# money and lets the cover close.
+POLICY_LIFETIME = 7 * 86400
 
 BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".nip.io", ".sslip.io")
 BLOCKED_HOST_KEYWORDS = ("localhost", "metadata.google", "127.", "0.0.0.0", "169.254.")
@@ -89,6 +99,9 @@ class Cover:
     # One entry per policy on this cover, newline-joined, capped by
     # MAX_POLICIES_PER_COVER so closing a cover is a bounded loop.
     policy_ids: str
+    # One approval per line, `payout|premium|claim|url`, written once by the
+    # insurer. A policy must match one line exactly and consumes it.
+    approvals: str
     status: str
     reference: str
     created_ts: u256
@@ -108,6 +121,7 @@ class Policy:
     paid: u256
     status: str
     attempts: u32
+    expires_ts: u256
     quote: str
     digest: str
     reason: str
@@ -393,6 +407,15 @@ def _policy_ids_of(cover) -> list:
     return [line for line in str(cover.policy_ids).split("\n") if line]
 
 
+def _approval_lines(cover) -> list:
+    return [line for line in str(cover.approvals).split("\n") if line]
+
+
+def _approval_line(claim: str, url: str, payout: int, premium: int) -> str:
+    """One insurer approval: the payout, the premium, the claim and the page."""
+    return f"{int(payout)}|{int(premium)}|{claim}|{url}"
+
+
 def _remaining(cover) -> int:
     """What the cover still holds for claims: the cap, plus premiums, less paid."""
     return int(cover.cap) + int(cover.premiums) - int(cover.paid)
@@ -409,6 +432,7 @@ def _cover_to_dict(cover) -> dict:
         "remaining": _remaining(cover),
         "policy_count": int(cover.policy_count),
         "policies": _policy_ids_of(cover),
+        "approvals": _approval_lines(cover),
         "status": cover.status,
         "reference": cover.reference,
         "created_ts": int(cover.created_ts),
@@ -428,6 +452,7 @@ def _policy_to_dict(policy) -> dict:
         "paid": int(policy.paid),
         "status": policy.status,
         "attempts": int(policy.attempts),
+        "expires_ts": int(policy.expires_ts),
         "quote": policy.quote,
         "digest": policy.digest,
         "reason": policy.reason,
@@ -457,9 +482,11 @@ class Indemnity(gl.Contract):
 
     paid_count: u32
     lapsed_count: u32
+    expired_count: u32
     closed_count: u32
     cancelled_count: u32
     settle_count: u32
+    authorization_count: u32
 
     def __init__(self):
         pass
@@ -646,6 +673,7 @@ Rules:
             paid=u256(0),
             policy_count=u32(0),
             policy_ids="",
+            approvals="",
             status=COVER_OPEN,
             reference=ref,
             created_ts=u256(now),
@@ -658,6 +686,59 @@ Rules:
         self.total_in += u256(amount)
         self.locked_total += u256(amount)
         return cover_id
+
+    @gl.public.write
+    def authorize_claim(
+        self,
+        cover_id: str,
+        claim: str,
+        evidence_url: str,
+        payout: int,
+        premium: int,
+    ) -> None:
+        """Bind one claim, one evidence page, its payout and its premium.
+
+        Only the insurer, while the cover is open and inside its claim window.
+        `buy_policy` never reads the terms page, so without an approval a
+        stranger could pick any already-true event and page, pay the minimum
+        premium, and claim the whole cap. An approval carries exactly one policy,
+        so no stream of stranger claims can drain a cover.
+        """
+        if cover_id not in self.covers:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":unknown_cover")
+
+        cover = self.covers[cover_id]
+        now = _now_ts()
+        if cover.status != COVER_OPEN:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":cover_closed")
+        if not _addr_eq(cover.insurer, gl.message.sender_address):
+            raise gl.vm.UserError(ERROR_EXPECTED + ":not_insurer")
+        if now >= int(cover.closes_ts):
+            raise gl.vm.UserError(ERROR_EXPECTED + ":window_closed")
+
+        clean_claim = _sanitize(claim, MAX_CLAIM_CHARS)
+        clean_url = str(evidence_url).strip()
+        wanted = int(payout)
+        price = int(premium)
+
+        if len(clean_claim) < MIN_CLAIM_CHARS:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":claim_too_short")
+        if len(clean_url) > MAX_URL_CHARS or not _url_allowed(clean_url):
+            raise gl.vm.UserError(ERROR_EXPECTED + ":invalid_evidence_url")
+        if wanted <= 0 or wanted > int(cover.cap):
+            raise gl.vm.UserError(ERROR_EXPECTED + ":payout_out_of_bounds")
+        if price < MIN_PREMIUM or price > MAX_PREMIUM:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":premium_out_of_bounds")
+
+        approvals = _approval_lines(cover)
+        if len(approvals) >= MAX_APPROVALS_PER_COVER:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":approval_limit")
+
+        approvals.append(_approval_line(clean_claim, clean_url, wanted, price))
+        cover.approvals = "\n".join(approvals)
+        self.covers[cover_id] = cover
+
+        self.authorization_count += 1
 
     @gl.public.write.payable
     def buy_policy(
@@ -713,12 +794,22 @@ Rules:
                 reason = "cover_policy_limit"
             elif len(clean_url) > MAX_URL_CHARS or not _url_allowed(clean_url):
                 reason = "invalid_evidence_url"
+            elif _approval_line(clean_claim, clean_url, wanted, amount) not in (
+                _approval_lines(cover)
+            ):
+                reason = "not_authorized"
 
         if reason:
             self._credit(sender_key, amount)
             return "credit"
 
         cover = self.covers[cover_id]
+        # The approval is consumed with the policy: one approval, one policy.
+        approvals = _approval_lines(cover)
+        consumed = _approval_line(clean_claim, clean_url, wanted, amount)
+        remaining_approvals = [line for line in approvals if line != consumed]
+        cover.approvals = "\n".join(remaining_approvals)
+
         self.policy_seq += 1
         policy_id = "ip-" + str(self.policy_seq)
 
@@ -733,6 +824,7 @@ Rules:
             paid=u256(0),
             status=POLICY_PENDING,
             attempts=u32(0),
+            expires_ts=u256(now + POLICY_LIFETIME),
             quote="",
             digest="",
             reason="",
@@ -820,6 +912,31 @@ Rules:
         return "paid"
 
     @gl.public.write
+    def expire_policy(self, policy_id: str) -> None:
+        """Close a claim whose evidence never answered, and pay nothing.
+
+        Permissionless, once the policy has sat `POLICY_LIFETIME` past the day it
+        was bought. A reading that cannot fetch its page reverts, so such a claim
+        never books an attempt and never lapses, and the cover would stay blocked
+        with its pool locked. This is the exit that needs no further reading, and
+        it moves no money: a silence is not a claim.
+        """
+        if policy_id not in self.policies:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":unknown_policy")
+
+        policy = self.policies[policy_id]
+        if policy.status != POLICY_PENDING:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":policy_not_pending")
+        if _now_ts() < int(policy.expires_ts):
+            raise gl.vm.UserError(ERROR_EXPECTED + ":not_expired")
+
+        policy.status = POLICY_EXPIRED
+        policy.reason = "the evidence never answered"
+        policy.settled_ts = u256(_now_ts())
+        self.policies[policy_id] = policy
+        self.expired_count += 1
+
+    @gl.public.write
     def close_cover(self, cover_id: str) -> None:
         """Take back what is left once the window has passed and no claim waits.
 
@@ -838,7 +955,13 @@ Rules:
             raise gl.vm.UserError(ERROR_EXPECTED + ":cover_not_expired")
         for pending_id in _policy_ids_of(cover):
             if pending_id in self.policies:
-                if self.policies[pending_id].status == POLICY_PENDING:
+                pending = self.policies[pending_id]
+                # Only a claim that could still be answered blocks the close: an
+                # expired one has already had its window and must not strand the
+                # cover's pool forever.
+                if pending.status == POLICY_PENDING and _now_ts() < int(
+                    pending.expires_ts
+                ):
                     raise gl.vm.UserError(ERROR_EXPECTED + ":policy_pending")
 
         amount = _remaining(cover)
@@ -924,6 +1047,29 @@ Rules:
         return {"ids": [policy_id for policy_id in self.policy_ids]}
 
     @gl.public.view
+    def get_authorization(self, cover_id: str) -> dict:
+        """The claims the insurer has bound and no policy has spent yet."""
+        if cover_id not in self.covers:
+            raise gl.vm.UserError(ERROR_EXPECTED + ":unknown_cover")
+        cover = self.covers[cover_id]
+        approvals = _approval_lines(cover)
+        return {
+            "cover_id": cover_id,
+            "approvals": approvals,
+            "count": len(approvals),
+        }
+
+    @gl.public.view
+    def is_policy_expired(self, policy_id: str) -> bool:
+        """Whether the claim's evidence window has passed with no reading."""
+        if policy_id not in self.policies:
+            return False
+        policy = self.policies[policy_id]
+        if policy.status == POLICY_EXPIRED:
+            return True
+        return policy.status == POLICY_PENDING and _now_ts() >= int(policy.expires_ts)
+
+    @gl.public.view
     def get_credit(self, who: Address) -> u256:
         return self.credits.get(_addr_hex(_coerce_addr(who)), u256(0))
 
@@ -950,9 +1096,11 @@ Rules:
             "policies": int(self.policy_count),
             "paid": int(self.paid_count),
             "lapsed": int(self.lapsed_count),
+            "expired": int(self.expired_count),
             "closed": int(self.closed_count),
             "cancelled": int(self.cancelled_count),
             "settlements": int(self.settle_count),
+            "authorizations": int(self.authorization_count),
         }
 
     @gl.public.view
@@ -971,6 +1119,8 @@ Rules:
             "max_attempts": MAX_ATTEMPTS,
             "max_covers": MAX_COVERS,
             "max_policies_per_cover": MAX_POLICIES_PER_COVER,
+            "max_approvals_per_cover": MAX_APPROVALS_PER_COVER,
+            "policy_lifetime": POLICY_LIFETIME,
             "answers": list(ANSWERS),
             "statuses": [COVER_OPEN, COVER_CLOSED, COVER_CANCELLED],
             "policy_statuses": [POLICY_PENDING, POLICY_PAID, POLICY_LAPSED],

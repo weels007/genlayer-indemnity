@@ -251,7 +251,9 @@ def _wait_balance_drop(client, contract, before, amount, attempts=30, step=5):
     return last
 
 
-def _open_cover(client, insurer, contract, ref, value=COVER, window=3600):
+def _open_cover(
+    client, insurer, contract, ref, value=COVER, window=3600, authorize=OCCURS_URL
+):
     before = len(_cover_ids(client, contract))
     _expect_ok(
         client,
@@ -264,6 +266,14 @@ def _open_cover(client, insurer, contract, ref, value=COVER, window=3600):
     )
     ids = _cover_ids(client, contract)
     assert len(ids) > before, "the cover was not opened"
+    if authorize:
+        _expect_ok(
+            client,
+            insurer,
+            contract,
+            "authorize_claim",
+            [ids[-1], CLAIM, authorize, PAYOUT, PREMIUM],
+        )
     return ids[-1]
 
 
@@ -308,7 +318,9 @@ def test_02_a_claim_that_proves_nothing_pays_nothing(client, account, contract):
     This is the one case a live committee is deterministic about: whatever the
     model answers, the quote cannot ground in that page, so the bit is `0`.
     """
-    cover_id = _open_cover(client, account, contract, "e2e-ungroundable")
+    cover_id = _open_cover(
+        client, account, contract, "e2e-ungroundable", authorize=UNGROUNDABLE_URL
+    )
     policy_id = _buy_policy(client, account, contract, cover_id, "e2e-unproven")
 
     ledger_before = _ledger(client, contract)

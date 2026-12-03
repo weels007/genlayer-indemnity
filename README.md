@@ -108,15 +108,25 @@ nobody can read could never lapse.
 Value enters as the insurer's cap and as a premium, and it leaves in exactly three
 ways.
 
+- **The insurer binds what a policy may claim.** `authorize_claim` is the insurer's
+  alone, only while the cover is open and inside its window, and it binds one claim,
+  its evidence page, the payout and the premium. `buy_policy` must present exactly
+  such an approval and consumes it, so a stranger can never pick an already-true
+  event, pay the minimum premium and claim the whole cap.
 - **`open_cover` and `buy_policy` never revert once value is attached.** A refused
   call — a cap or premium out of bounds, a bad terms or evidence URL, a bad window,
   a claim that is too short, a sum insured above the cap, a cover that is closed or
   outside its window, a duplicate reference — becomes a **credit** owned by the
   sender, withdrawable with `withdraw_credit`.
 - **A proved claim is paid what the cover still holds**, never more.
+- **A claim nobody can answer expires.** A settlement that cannot fetch its page
+  reverts, so it books no attempt and never lapses: the claim would sit pending and
+  block its cover forever. `expire_policy` is permissionless after
+  `POLICY_LIFETIME`, moves no money, and lets the cover close.
 - **`close_cover`** returns `cap + premiums − paid` to the insurer, after the window
-  and once no claim is waiting. **`cancel_cover`** returns the cap before any policy
-  was bought.
+  and once no claim is still waiting — a pending claim whose own window has passed
+  does not block it. **`cancel_cover`** returns the cap before any policy was
+  bought.
 - **The ledger is updated first and the transfer last**, so a failed transfer rolls
   both back together. Before paying out, the contract checks both the ledger and the
   real balance.
@@ -130,8 +140,10 @@ Invariant: `total_in == total_out + locked_total`, credits included.
 | Method | Who | Purpose |
 |---|---|---|
 | `open_cover(terms_url, window_seconds, cover_ref)` · payable | anyone | lock a cap behind a claim window |
-| `buy_policy(cover_id, claim, evidence_url, payout, policy_ref)` · payable | anyone | pay a premium for one claim |
+| `authorize_claim(cover_id, claim, evidence_url, payout, premium)` | the insurer | bind one claim, page, payout and premium |
+| `buy_policy(cover_id, claim, evidence_url, payout, policy_ref)` · payable | anyone | pay the approved premium for one approved claim |
 | `settle_policy(policy_id)` | anyone | read the page once and pay the claim it proves |
+| `expire_policy(policy_id)` | anyone, after `POLICY_LIFETIME` | close a claim whose evidence never answered |
 | `close_cover(cover_id)` | the insurer, after the window | take back `cap + premiums − paid` |
 | `cancel_cover(cover_id)` | the insurer, before any policy | take the cap back |
 | `withdraw_credit()` | anyone with a credit | take back money from a refused call |
@@ -142,6 +154,7 @@ Invariant: `total_in == total_out + locked_total`, credits included.
 |---|---|
 | `get_cover(id)` · `get_covers()` · `get_cover_ids()` | a cover, all covers, the id list |
 | `get_policy(id)` · `get_policies(cover_id)` · `get_policy_ids()` | a claim with the quote it was decided on, the claims on one cover, the id list |
+| `get_authorization(cover_id)` · `is_policy_expired(id)` | the approvals a cover still holds, whether a claim's window has passed |
 | `get_credit(address)` · `get_ledger()` · `get_balance()` | credits, `total_in`, `total_out`, `locked_total`, real balance |
 | `get_summary()` · `get_rules()` | counters, and the bounds the contract enforces |
 
@@ -153,8 +166,8 @@ Invariant: `total_in == total_out + locked_total`, credits included.
 | Stored text steering a later decision | The compared field is one bit. The quote, the reason and the digest are descriptive and no later call reads them as a decision. |
 | A cover paying more than it holds | Every payout is capped by `cap + premiums − paid`, and the ledger is checked against the real balance first. |
 | A claim paid twice | A policy is settled once; a settled or lapsed policy refuses any further settlement. |
-| A stranger taking the pool | `close_cover` and `cancel_cover` are the insurer's alone, and they always pay the stored insurer. |
-| A claim blocking the close forever | A settlement that proves nothing books an attempt, and the third one lapses the policy, so anyone can clear it and the insurer can then close. |
+| A stranger taking the pool | `close_cover` and `cancel_cover` are the insurer's alone, and they always pay the stored insurer. A policy the insurer never authorized is refused as a credit, so a stranger cannot drain a cover. |
+| A claim blocking the close forever | A settlement that proves nothing books an attempt, and the third one lapses the policy. A reading that cannot fetch its page reverts and books no attempt at all, so the claim would sit pending forever: `expire_policy` is the clock-bounded exit, and a pending claim whose window has passed no longer blocks `close_cover`. |
 | Caller text manipulating the committee | The claim is framed as untrusted data, the page is framed as evidence, and instructions inside either are explicitly ignored. |
 | SSRF through the evidence URL | `https` only, no IP literal, no single-label host, no metadata aliases, alphabetic TLD. |
 | Replay opening a second cover or policy | References are caller-scoped and recorded once. |
@@ -176,7 +189,7 @@ Residual risks, stated plainly:
 
 | Suite | What it covers | Run |
 |---|---|---|
-| **Direct** | opening, every refusal as a credit, the window, the premium, the cap, the lapse, the two exits, the consensus that binds the bit, and the ledger invariant | `pytest tests/direct -v` |
+| **Direct** | opening, every refusal as a credit, the insurer's approval, the unauthorized claim, the window, the premium, the cap, the lapse, the expiry, the two exits, the consensus that binds the bit, and the ledger invariant | `pytest tests/direct -v` |
 | **Studio** | the deployed register: a page that can prove nothing pays nothing, the attempts that follow, a stranger reaching for the pool, a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window | `pytest tests/integration -v -s` |
 | **End to end** | the money paths without a model: a cap below the floor, the credit taken back, a duplicate reference, a premium below the floor, a claim above the cap, a cover closed before its window, and a cancel that returns the cap | `pytest tests/e2e -v -s` |
 

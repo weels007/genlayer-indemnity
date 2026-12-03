@@ -13,6 +13,10 @@ TERMS = "https://terms.example.com/indemnity"
 UNGROUNDABLE = "https://evidence.example.com/ungroundable"
 COVER = 1000
 WINDOW = 3600
+CLAIM = "The event named in the claim happened."
+OCCURS = "https://evidence.example.com/occurs"
+PAYOUT = 400
+PREMIUM = 50
 
 
 def _deployed(direct_deploy):
@@ -27,21 +31,24 @@ def _opened(
     value=COVER,
     url=TERMS,
     window=WINDOW,
+    authorize=OCCURS,
 ):
     direct_vm.sender = insurer
     direct_vm.value = value
     result = contract.open_cover(url, window, ref)
     direct_vm.value = 0
+    if isinstance(result, str) and result.startswith("in-") and authorize:
+        contract.authorize_claim(result, CLAIM, authorize, PAYOUT, PREMIUM)
     return result
 
 
-def _policied(direct_vm, contract, holder, cover_id, payout=400, premium=50, url=None):
+def _policied(direct_vm, contract, holder, cover_id, payout=PAYOUT, premium=PREMIUM, url=None):
     direct_vm.sender = holder
     direct_vm.value = premium
     policy_id = contract.buy_policy(
         cover_id,
-        "The event named in the claim happened.",
-        url or "https://evidence.example.com/occurs",
+        CLAIM,
+        url or OCCURS,
         payout,
         "policy-ref-1",
     )
@@ -206,7 +213,7 @@ def test_the_cover_closes_and_the_pool_comes_back(
 ):
     direct_vm.warp("2025-01-01T00:00:00Z")
     contract = _deployed(direct_deploy)
-    cover_id = _opened(direct_vm, contract, direct_alice)
+    cover_id = _opened(direct_vm, contract, direct_alice, authorize=UNGROUNDABLE)
     policy_id = _policied(
         direct_vm, contract, direct_bob, cover_id, url=UNGROUNDABLE
     )

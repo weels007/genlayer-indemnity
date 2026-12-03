@@ -220,7 +220,7 @@ def _wait_balance_drop(client, contract, before, amount, attempts=30, step=5):
     return last
 
 
-def _open(client, insurer, contract, ref, value=COVER, window=3600):
+def _open(client, insurer, contract, ref, value=COVER, window=3600, authorize=OCCURS_URL):
     before = len(_cover_ids(client, contract))
     _expect_ok(
         client,
@@ -233,6 +233,14 @@ def _open(client, insurer, contract, ref, value=COVER, window=3600):
     )
     ids = _cover_ids(client, contract)
     assert len(ids) > before, "the cover was not opened"
+    if authorize:
+        _expect_ok(
+            client,
+            insurer,
+            contract,
+            "authorize_claim",
+            [ids[-1], CLAIM, authorize, PAYOUT, PREMIUM],
+        )
     return ids[-1]
 
 

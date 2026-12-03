@@ -44,11 +44,13 @@ def _mock_answer(direct_vm, fragment, answer, quote):
     )
 
 
-def _cover(direct_vm, contract, insurer, value=COVER, window=3600):
+def _cover(direct_vm, contract, insurer, value=COVER, window=3600, authorize=OCCURS):
     direct_vm.sender = insurer
     direct_vm.value = value
     cover_id = contract.open_cover(TERMS, window, "cover-ref-1")
     direct_vm.value = 0
+    if authorize:
+        contract.authorize_claim(cover_id, CLAIM, authorize, PAYOUT, PREMIUM)
     return cover_id
 
 
@@ -227,7 +229,10 @@ def test_the_payout_is_capped_by_the_cover(
 ):
     direct_vm.warp("2025-01-01T00:00:00Z")
     contract = _deployed(direct_deploy)
-    cover_id = _cover(direct_vm, contract, direct_alice)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=None)
+    direct_vm.sender = direct_alice
+    contract.authorize_claim(cover_id, CLAIM, OCCURS, COVER, 10)
+    contract.authorize_claim(cover_id, CLAIM, OCCURS, 500, 10)
 
     first = _policy(
         direct_vm,
@@ -274,7 +279,7 @@ def test_an_unproven_claim_lapses_after_three_attempts(
 ):
     direct_vm.warp("2025-01-01T00:00:00Z")
     contract = _deployed(direct_deploy)
-    cover_id = _cover(direct_vm, contract, direct_alice)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=UNGROUNDABLE)
     policy_id = _policy(
         direct_vm, contract, direct_bob, cover_id, url=UNGROUNDABLE, ref="policy-lapse"
     )
@@ -303,7 +308,7 @@ def test_an_ungrounded_quote_pays_nothing(
 ):
     direct_vm.warp("2025-01-01T00:00:00Z")
     contract = _deployed(direct_deploy)
-    cover_id = _cover(direct_vm, contract, direct_alice)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=UNGROUNDABLE)
     policy_id = _policy(
         direct_vm, contract, direct_bob, cover_id, url=UNGROUNDABLE, ref="policy-unread"
     )
@@ -373,3 +378,106 @@ def test_the_reading_reports_the_quote_and_the_digest(
 
     with pytest.raises(Exception):
         contract.get_policy("ip-404")
+
+
+
+def test_an_unauthorized_claim_cannot_drain_the_cover(
+    direct_vm, direct_deploy, direct_alice, direct_bob
+):
+    """A stranger cannot pick an already-true page and claim the whole cap."""
+    direct_vm.warp("2025-01-01T00:00:00Z")
+    contract = _deployed(direct_deploy)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=None)
+
+    credit_before = contract.get_credit(direct_bob)
+    assert (
+        _policy(direct_vm, contract, direct_bob, cover_id, ref="r-unapproved")
+        == "credit"
+    )
+    assert contract.get_credit(direct_bob) == credit_before + PREMIUM
+    assert contract.get_policy_ids()["ids"] == []
+    assert contract.get_cover(cover_id)["policy_count"] == 0
+    assert contract.get_ledger()["total_out"] == 0
+
+
+def test_the_insurer_binds_the_one_claim_a_policy_carries(
+    direct_vm, direct_deploy, direct_alice, direct_bob
+):
+    direct_vm.warp("2025-01-01T00:00:00Z")
+    contract = _deployed(direct_deploy)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=None)
+
+    direct_vm.sender = direct_alice
+    contract.authorize_claim(cover_id, CLAIM, OCCURS, PAYOUT, PREMIUM)
+    assert contract.get_authorization(cover_id)["count"] == 1
+
+    policy_id = _policy(direct_vm, contract, direct_bob, cover_id, ref="r-approved")
+    assert policy_id == "ip-1"
+    assert contract.get_authorization(cover_id)["count"] == 0
+
+    # The approval is consumed with the policy: one approval, one policy.
+    assert _policy(direct_vm, contract, direct_bob, cover_id, ref="r-again") == "credit"
+
+
+def test_a_claim_that_never_answers_does_not_block_the_close(
+    direct_vm, direct_deploy, direct_alice, direct_bob
+):
+    """A reading that cannot fetch its page books no attempt, so the claim stays
+    pending forever: the cover must still close once the claim's window is out."""
+    direct_vm.warp("2025-01-01T00:00:00Z")
+    contract = _deployed(direct_deploy)
+    cover_id = _cover(
+        direct_vm, contract, direct_alice, window=60, authorize=UNGROUNDABLE
+    )
+    _policy(
+        direct_vm,
+        contract,
+        direct_bob,
+        cover_id,
+        url=UNGROUNDABLE,
+        ref="p-stall",
+    )
+
+    direct_vm.warp("2025-01-01T00:02:00Z")
+    direct_vm.sender = direct_alice
+    with direct_vm.expect_revert("[EXPECTED]:policy_pending"):
+        contract.close_cover(cover_id)
+
+    # The evidence never answers, so no second attempt is ever booked.
+    direct_vm.warp("2025-01-09T00:00:00Z")
+    direct_vm.sender = direct_alice
+    contract.close_cover(cover_id)
+
+    record = contract.get_cover(cover_id)
+    assert record["status"] == "CLOSED"
+    ledger = contract.get_ledger()
+    assert ledger["total_out"] == COVER + PREMIUM
+    assert ledger["locked_total"] == 0
+    assert ledger["total_in"] == ledger["total_out"] + ledger["locked_total"]
+
+
+def test_a_claim_whose_evidence_never_answers_can_be_expired(
+    direct_vm, direct_deploy, direct_alice, direct_bob
+):
+    direct_vm.warp("2025-01-01T00:00:00Z")
+    contract = _deployed(direct_deploy)
+    cover_id = _cover(direct_vm, contract, direct_alice, authorize=UNGROUNDABLE)
+    policy_id = _policy(
+        direct_vm, contract, direct_bob, cover_id, url=UNGROUNDABLE, ref="p-expire"
+    )
+
+    direct_vm.warp("2025-01-05T00:00:00Z")
+    with direct_vm.expect_revert("[EXPECTED]:not_expired"):
+        contract.expire_policy(policy_id)
+
+    direct_vm.warp("2025-01-09T00:00:00Z")
+    contract.expire_policy(policy_id)
+
+    policy = contract.get_policy(policy_id)
+    assert policy["status"] == "EXPIRED"
+    assert contract.is_policy_expired(policy_id) is True
+    assert contract.get_summary()["expired"] == 1
+    assert contract.get_ledger()["locked_total"] == COVER + PREMIUM
+
+    with direct_vm.expect_revert("[EXPECTED]:policy_not_pending"):
+        contract.settle_policy(policy_id)

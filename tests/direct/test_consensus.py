@@ -51,6 +51,7 @@ def _settled(direct_vm, direct_deploy, insurer, holder, caller):
     direct_vm.value = COVER
     cover_id = contract.open_cover(TERMS, 3600, "cover-ref-1")
     direct_vm.value = 0
+    contract.authorize_claim(cover_id, CLAIM, OCCURS, 400, PREMIUM)
 
     direct_vm.sender = holder
     direct_vm.value = PREMIUM

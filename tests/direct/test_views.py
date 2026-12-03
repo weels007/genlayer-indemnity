@@ -25,6 +25,7 @@ def _cover(direct_vm, contract, insurer, ref="cover-ref-1", value=COVER):
     direct_vm.value = value
     cover_id = contract.open_cover(TERMS, 3600, ref)
     direct_vm.value = 0
+    contract.authorize_claim(cover_id, CLAIM, OCCURS, 400, 50)
     return cover_id
 
 

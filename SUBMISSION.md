@@ -8,10 +8,20 @@ An insurer locks a cap. A policyholder pays a premium for one claim and names th
 page that will decide it. Settling the claim reads that page once and answers
 whether the event it describes actually happened.
 
+The insurer, and only the insurer, binds that claim first: `authorize_claim`
+records one claim, its evidence page, the payout and the premium, and `buy_policy`
+must present exactly that approval and consumes it. A stranger can never pick an
+already-true event, pay the minimum premium and claim the whole cap.
+
 A proven claim is paid to its holder out of the cover, and never by more than the
 cover still holds: `cap + premiums − paid` is the whole liability. A claim that is
 not proven pays nothing and books an attempt; after three attempts the policy
 lapses, and the insurer may close the cover and take back what is left.
+
+A reading that cannot fetch its page reverts and books no attempt at all, so such a
+claim would sit pending forever: `expire_policy` is permissionless after
+`POLICY_LIFETIME`, moves no money, and a pending claim whose own window has
+passed no longer blocks the cover's close.
 
 The quote and the digest of what was read are stored so a reader can check the
 decision, and no later call reads them as a decision.
@@ -35,12 +45,12 @@ and fails if the contract has drifted from the recorded address.
 
 | Suite | Proves |
 |---|---|
-| **Direct**, in memory | opening, every refusal as a credit, the window, the premium, the payout capped by the pool, the lapse after three attempts, both exits, the validator's agreement on the bit, and the ledger invariant |
+| **Direct**, in memory | opening, every refusal as a credit, the insurer's approval and the unauthorized claim, the window, the premium, the payout capped by the pool, the lapse after three attempts, the expiry that does not block the close, both exits, the validator's agreement on the bit, and the ledger invariant |
 | **Studio**, live | a claim nobody could prove is settled three times and lapses without moving money, a stranger cannot close or cancel a cover, a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window with the whole cap returned |
 | **Money paths**, live | a cap below the floor as a credit and the credit withdrawn, a duplicate reference, a premium below the floor, a claim above the cap, a cover closed before its window, and a cancel that returns the whole cap |
 | **Lint** | `genvm-lint check contracts/Indemnity.py` |
 
-Every public method — six writes and eleven views — is exercised against the
+Every public method — eight writes and thirteen views — is exercised against the
 deployed address. The evidence is the
 [Actions](https://github.com/weels007/genlayer-indemnity/actions) history.
 
@@ -52,9 +62,13 @@ one insurer and one stranger — so no key material is committed.
 - **A cover is a promise, not a reserve.** The cap is what the insurer locked, and
   a claim larger than what is left is paid what is left. A pool that has paid out
   cannot be refilled by a later premium alone.
-- **A claim is only as good as its page.** The contract checks that the page shows
-  the event, not that the event is the one the holder meant, and it cannot prove
-  that anything did not happen — an unproven claim is not a finding of fraud.
+- **A claim is only as good as its page and its approval.** The contract checks
+  that the page shows the event and that the insurer bound exactly that claim, not
+  that the event is the one the holder meant, and it cannot prove that anything did
+  not happen — an unproven claim is not a finding of fraud.
+- **A claim nobody answers is bounded by the clock.** `expire_policy` closes it
+  after `POLICY_LIFETIME`, moves no money, and lets the cover close. Without it, a
+  page that never answers would book no attempt and hold the pool forever.
 - **An insurer may be its own policyholder.** Nothing stops it: the premium and the
   payout then stay inside one account, and the cover ends exactly where it started.
 - **A transaction is retried with a larger fee deposit.** Studio has been reverting
