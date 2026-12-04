@@ -46,7 +46,7 @@ and fails if the contract has drifted from the recorded address.
 | Suite | Proves |
 |---|---|
 | **Direct**, in memory | opening, every refusal as a credit, the insurer's approval and the unauthorized claim, the window, the premium, the payout capped by the pool, the lapse after three attempts, the expiry that does not block the close, both exits, the validator's agreement on the bit, and the ledger invariant |
-| **Studio**, live | a claim nobody could prove is settled three times and lapses without moving money, a stranger cannot close or cancel a cover, a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window with the whole cap returned |
+| **Studio**, live | a claim nobody could prove is settled three times and lapses without moving money, a stranger cannot close or cancel a cover, a stranger cannot buy a claim the insurer never bound — no policy is written and the premium is left as a credit — a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window with the whole cap returned |
 | **Money paths**, live | a cap below the floor as a credit and the credit withdrawn, a duplicate reference, a premium below the floor, a claim above the cap, a cover closed before its window, and a cancel that returns the whole cap |
 | **Lint** | `genvm-lint check contracts/Indemnity.py` |
 

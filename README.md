@@ -190,7 +190,7 @@ Residual risks, stated plainly:
 | Suite | What it covers | Run |
 |---|---|---|
 | **Direct** | opening, every refusal as a credit, the insurer's approval, the unauthorized claim, the window, the premium, the cap, the lapse, the expiry, the two exits, the consensus that binds the bit, and the ledger invariant | `pytest tests/direct -v` |
-| **Studio** | the deployed register: a page that can prove nothing pays nothing, the attempts that follow, a stranger reaching for the pool, a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window | `pytest tests/integration -v -s` |
+| **Studio** | the deployed register: a page that can prove nothing pays nothing, the attempts that follow, a stranger reaching for the pool, a stranger buying a claim the insurer never bound (no policy, the premium back as a credit), a live claim whose payout is checked twice — the ledger moves and the contract's real balance falls — and a cover closed after its window | `pytest tests/integration -v -s` |
 | **End to end** | the money paths without a model: a cap below the floor, the credit taken back, a duplicate reference, a premium below the floor, a claim above the cap, a cover closed before its window, and a cancel that returns the cap | `pytest tests/e2e -v -s` |
 
 Every assertion in the live suites is a delta, and every reference carries the

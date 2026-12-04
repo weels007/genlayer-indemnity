@@ -186,6 +186,38 @@ def _expect_ok(client, account, contract, method, args=None, value=0, verify=Non
     raise AssertionError(f"{method} did not reach consensus: {result}")
 
 
+def _refusal(client, account, contract, method, args=None, value=0, credit=None):
+    """Send a call the contract must refuse, and return the receipt that shows it.
+
+    A receipt the network never decided changed nothing, so the call is sent again;
+    a decided receipt is never sent twice, so one refusal cannot be credited twice.
+    The credit is then read a few times, because a read straight after a receipt
+    can still be answered by a replica that has not caught up with it.
+    """
+    result = None
+    for attempt in range(3):
+        result = _attempt(client, account, contract, method, args, value)
+        if isinstance(result, dict) and result.get("status_name") in (
+            "ACCEPTED",
+            "FINALIZED",
+        ):
+            break
+        if attempt < 2:
+            print(f"  {method}: the call was not decided, sending it again")
+            time.sleep(RETRY_PAUSE)
+    assert isinstance(result, dict) and result.get("status_name") in (
+        "ACCEPTED",
+        "FINALIZED",
+    ), f"{method} never reached a decision: {result}"
+
+    if credit is not None:
+        for _ in range(3):
+            if _credit(client, contract, account) >= credit:
+                break
+            time.sleep(RETRY_PAUSE)
+    return result
+
+
 def _read(client, contract, method, args=None):
     """Read a view, retrying a provider hiccup (a 502 is not an answer)."""
     last = None
@@ -226,6 +258,10 @@ def _balance(client, contract):
 
 def _summary(client, contract):
     return _read(client, contract, "get_summary")
+
+
+def _credit(client, contract, who):
+    return int(_read(client, contract, "get_credit", [who.address]))
 
 
 def _invariant_holds(client, contract) -> bool:
@@ -459,4 +495,43 @@ def test_06_the_insurer_closes_after_the_window(client, account, contract):
 
     after = _wait_balance_drop(client, contract, balance_before, COVER)
     assert balance_before - after == COVER
+    assert _invariant_holds(client, contract)
+
+
+def test_07_an_unauthorized_claim_cannot_drain_the_cover(
+    client, account, opponent, contract
+):
+    """A claim the insurer never bound cannot be paid: the stranger's premium comes
+    back as a credit, no policy is written, and the cap stays exactly where it was."""
+    cover_id = _open_cover(
+        client, account, contract, "e2e-unauthorized", authorize=None
+    )
+
+    policies_before = len(_policy_ids(client, contract))
+    credit_before = _credit(client, contract, opponent)
+    paid_before = int(_summary(client, contract)["paid"])
+
+    result = _refusal(
+        client,
+        opponent,
+        contract,
+        "buy_policy",
+        [cover_id, CLAIM, UNGROUNDABLE_URL, PAYOUT, f"e2e-unapproved-{RUN}"],
+        PREMIUM,
+        credit=credit_before + PREMIUM,
+    )
+
+    assert len(_policy_ids(client, contract)) == policies_before, (
+        f"an unauthorized claim wrote a policy: {result}"
+    )
+    assert _credit(client, contract, opponent) == credit_before + PREMIUM, (
+        "the refused premium was not left as a credit: " f"{result}"
+    )
+
+    record = _cover(client, contract, cover_id)
+    assert record["status"] == "OPEN"
+    assert record["policy_count"] == 0
+    assert int(record["paid"]) == 0
+
+    assert int(_summary(client, contract)["paid"]) == paid_before
     assert _invariant_holds(client, contract)
