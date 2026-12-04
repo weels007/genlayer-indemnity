@@ -481,3 +481,49 @@ def test_a_claim_whose_evidence_never_answers_can_be_expired(
 
     with direct_vm.expect_revert("[EXPECTED]:policy_not_pending"):
         contract.settle_policy(policy_id)
+
+
+def test_evidence_that_never_answers_cannot_block_the_close(
+    direct_vm, direct_deploy, direct_alice, direct_bob
+):
+    """A settlement that cannot fetch its page reverts, so it books no attempt and
+    the claim never lapses: the cover would stay open forever without the clock.
+
+    `expire_policy` moves no money, and only then does the close go through.
+    """
+    direct_vm.warp("2025-01-01T00:00:00Z")
+    contract = _deployed(direct_deploy)
+    cover_id = _cover(direct_vm, contract, direct_alice)
+    policy_id = _policy(direct_vm, contract, direct_bob, cover_id, ref="p-never")
+
+    direct_vm.mock_web(r".*evidence\.example\.com.*", {"status": 200, "body": ""})
+    _mock_answer(direct_vm, r"evidence\.example\.com/occurs", "OCCURRED", OCCURS_QUOTE)
+
+    for _ in range(3):
+        with direct_vm.expect_revert("[EXTERNAL]:empty_page"):
+            contract.settle_policy(policy_id)
+
+    policy = contract.get_policy(policy_id)
+    assert policy["status"] == "PENDING"
+    assert policy["attempts"] == 0, "a reading that failed must book no attempt"
+
+    # The claim is still waiting, so the cover cannot be closed on the window.
+    direct_vm.sender = direct_alice
+    direct_vm.warp("2025-01-01T01:00:01Z")
+    with direct_vm.expect_revert("[EXPECTED]:policy_pending"):
+        contract.close_cover(cover_id)
+
+    direct_vm.warp("2025-01-09T00:00:00Z")
+    contract.expire_policy(policy_id)
+    assert contract.get_policy(policy_id)["status"] == "EXPIRED"
+    assert contract.is_policy_expired(policy_id) is True
+
+    contract.close_cover(cover_id)
+
+    record = contract.get_cover(cover_id)
+    assert record["status"] == "CLOSED"
+
+    ledger = contract.get_ledger()
+    assert ledger["total_out"] == COVER + PREMIUM
+    assert ledger["locked_total"] == 0
+    assert ledger["total_in"] == ledger["total_out"] + ledger["locked_total"]

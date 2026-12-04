@@ -57,6 +57,19 @@ deployed address. The evidence is the
 The live suites sign with throwaway Studio accounts that live in Actions secrets —
 one insurer and one stranger — so no key material is committed.
 
+## The review, point by point
+
+| Asked for | Where it is proven |
+|---|---|
+| A claim, its evidence page, its payout and its premium bound to the insurer's approval, so a stranger cannot pay the minimum premium and claim the whole cap | `tests/direct/test_policies.py::test_an_unauthorized_claim_cannot_drain_the_cover` (in memory) and `tests/integration/test_indemnity.py::test_07_an_unauthorized_claim_cannot_drain_the_cover` on the deployed cover — the insurer opens without approving, the stranger buys, no policy is written, the premium comes back as a credit, and the cap is untouched |
+| One approval backs one policy and is consumed with it | `tests/direct/test_policies.py::test_the_insurer_binds_the_one_claim_a_policy_carries` — a second buy with the same approval is a credit |
+| A bounded exit when the evidence stays unreachable or empty, so a pending claim cannot lock the cover forever | `tests/direct/test_policies.py::test_a_claim_that_never_answers_does_not_block_the_close` and `::test_evidence_that_never_answers_cannot_block_the_close` — three failing settlements revert and book no attempt, the close is refused as `policy_pending`, `expire_policy` moves no money after `POLICY_LIFETIME`, and the close then returns `cap + premiums − paid`; `::test_a_claim_whose_evidence_never_answers_can_be_expired` pins the expiry itself |
+
+The expiry runs in memory because `POLICY_LIFETIME` is seven days of chain time,
+and because a live run cannot be made to fail every settlement on demand. The
+deployed register proves the neighbouring paths: the attempts that lapse a claim,
+the close after the window with the whole cap returned, and the refusals.
+
 ## Limits, stated plainly
 
 - **A cover is a promise, not a reserve.** The cap is what the insurer locked, and
