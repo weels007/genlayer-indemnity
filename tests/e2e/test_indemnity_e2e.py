@@ -37,6 +37,9 @@ SEND_ATTEMPTS = 3
 
 COVER = 600
 PREMIUM = 50
+# The insurer's approval carries this payout, so a refused buy below has a
+# different claim to present: it is the payout the cover still holds.
+PAYOUT = 400
 # One below the floor the contract enforces, which is what makes a call a credit.
 BELOW_FLOOR = 499
 
