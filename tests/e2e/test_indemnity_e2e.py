@@ -109,6 +109,13 @@ def _definite_rollback(result) -> bool:
     return isinstance(leader, dict) and leader.get("execution_result") == "ERROR"
 
 
+def _undecided(result) -> bool:
+    """True when the network never decided the call, so it wrote nothing at all."""
+    if not isinstance(result, dict):
+        return True
+    return result.get("status_name") not in ("ACCEPTED", "FINALIZED")
+
+
 def _fees(client, factor: int):
     """The quoted fee distribution with the deposit multiplied, or None."""
     try:
@@ -138,9 +145,16 @@ def _attempt(client, account, contract, method, args=None, value=0):
                 account=account,
                 fees=fees,
             )
-            return client.wait_for_transaction_receipt(
+            receipt = client.wait_for_transaction_receipt(
                 tx_hash, retries=POLL_RETRIES, interval=POLL_INTERVAL
             )
+            if _undecided(receipt) and attempt < SEND_ATTEMPTS - 1:
+                # The network decided nothing, so nothing was written: the call is
+                # sent again rather than read as a refusal or a success.
+                print(f"  {method}: the call reached no decision, sending it again")
+                time.sleep(RETRY_PAUSE)
+                continue
+            return receipt
         except Exception as error:
             last = error
             if "reverted" not in str(error).lower() or attempt == SEND_ATTEMPTS - 1:
@@ -200,6 +214,22 @@ def _ledger(client, contract):
 
 def _credit(client, contract, who):
     return int(_read(client, contract, "get_credit", [who.address]))
+
+
+def _credit_reaches(client, contract, who, expected, attempts=6, step=5):
+    """Read a credit until it reaches `expected`, and return the last value read.
+
+    A read straight after a decided receipt can still be answered by a replica that
+    has not caught up with it, so a credit that just landed is polled before it is
+    believed — and one that never landed is still reported as short.
+    """
+    last = _credit(client, contract, who)
+    for _ in range(attempts):
+        if last >= expected:
+            return last
+        time.sleep(step)
+        last = _credit(client, contract, who)
+    return last
 
 
 def _balance(client, contract):
@@ -277,7 +307,9 @@ def test_02_a_cap_below_the_floor_is_a_credit(client, account, contract):
 
     # A payable call is never reverted once value is attached: the contract
     # records a credit and answers "credit", so the batch is a successful call.
-    assert _credit(client, contract, account) == credit_before + BELOW_FLOOR
+    assert _credit_reaches(
+        client, contract, account, credit_before + BELOW_FLOOR
+    ) == (credit_before + BELOW_FLOOR)
     assert _invariant_holds(client, contract)
 
 
@@ -320,7 +352,9 @@ def test_04_a_duplicate_reference_is_a_credit(client, account, contract):
     assert len(_cover_ids(client, contract)) == before, (
         "a duplicate reference opened a second cover: " f"{result}"
     )
-    assert _credit(client, contract, account) == credit_before + COVER
+    assert _credit_reaches(client, contract, account, credit_before + COVER) == (
+        credit_before + COVER
+    )
     assert _invariant_holds(client, contract)
 
 
@@ -341,7 +375,9 @@ def test_05_a_premium_below_the_floor_is_a_credit(client, account, contract):
     assert len(_policy_ids(client, contract)) == before, (
         "a premium below the floor bought a policy: " f"{result}"
     )
-    assert _credit(client, contract, account) == credit_before + 9
+    assert _credit_reaches(client, contract, account, credit_before + 9) == (
+        credit_before + 9
+    )
     assert _invariant_holds(client, contract)
 
 
@@ -363,7 +399,9 @@ def test_06_a_payout_above_the_cap_is_a_credit(client, account, contract):
     assert len(_policy_ids(client, contract)) == before, (
         "a claim above the cap bought a policy: " f"{result}"
     )
-    assert _credit(client, contract, account) == credit_before + 50
+    assert _credit_reaches(client, contract, account, credit_before + 50) == (
+        credit_before + 50
+    )
     assert _invariant_holds(client, contract)
 
 
